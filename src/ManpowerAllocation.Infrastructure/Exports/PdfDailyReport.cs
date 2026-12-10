@@ -40,6 +40,9 @@ internal static class PdfDailyReport
     /// <summary>A department's on/off (active) state at capture time.</summary>
     internal sealed record DeptStatusRow(string Division, string Name, bool IsActive);
 
+    /// <summary>A receiving department and the number of outsource / supply staff assigned to it.</summary>
+    internal sealed record OutsourceRow(string Division, string Department, int Assigned);
+
     /// <summary>An absent (or on-vacation) employee and the reason recorded for the report date.</summary>
     internal sealed record AbsenteeRow(
         string Name, string? Badge, string Division, string Department,
@@ -62,7 +65,8 @@ internal static class PdfDailyReport
         IReadOnlyList<DivisionRow> Divisions,
         IReadOnlyList<DeptRow> Departments,
         IReadOnlyList<AbsenteeRow> Absentees,
-        IReadOnlyList<DeptStatusRow> DepartmentStatuses);
+        IReadOnlyList<DeptStatusRow> DepartmentStatuses,
+        IReadOnlyList<OutsourceRow> OutsourceDeployment);
 
     public static byte[] Render(byte[] logo, Model m)
     {
@@ -197,6 +201,100 @@ internal static class PdfDailyReport
             }
             gfx.DrawLine(new XPen(Line, 0.5), Margin, y + rowH, Margin + contentW, y + rowH);
             y += rowH;
+        }
+
+        // ── Outsource deployment (assigned counts by department, paginates) ───
+        y += 18;
+        if (y > h - Margin - 80)
+        {
+            gfx.Dispose();
+            page = doc.AddPage();
+            page.Size = PageSize.A4;
+            gfx = XGraphics.FromPdfPage(page);
+            y = Margin;
+        }
+
+        gfx.DrawString("OUTSOURCE DEPLOYMENT", Bold(11), new XSolidBrush(Navy),
+            new XRect(Margin, y, contentW, 14), XStringFormats.TopLeft);
+        gfx.DrawString("Outsource staff assigned, by department", Regular(8.5), new XSolidBrush(Muted),
+            new XRect(Margin, y, contentW, 14), XStringFormats.TopRight);
+        y += 20;
+
+        if (m.OutsourceDeployment.Count == 0)
+        {
+            gfx.DrawString("No outsource staff assigned for this shift.", Regular(9), new XSolidBrush(Muted),
+                new XRect(Margin, y, contentW, 14), XStringFormats.TopLeft);
+            y += 16;
+        }
+        else
+        {
+            var oCountW = 120.0;
+            var oDivW = 150.0;
+            var oDeptW = contentW - oDivW - oCountW;
+            var oRowH = 17.0;
+
+            void OutHeader(ref double ty)
+            {
+                gfx.DrawRoundedRectangle(new XSolidBrush(Navy), Margin, ty, contentW, 20, 4, 4);
+                gfx.DrawString("Receiving Department", Bold(8), new XSolidBrush(White),
+                    new XRect(Margin + 6, ty, oDeptW - 8, 20), XStringFormats.CenterLeft);
+                gfx.DrawString("Division", Bold(8), new XSolidBrush(White),
+                    new XRect(Margin + oDeptW + 6, ty, oDivW - 8, 20), XStringFormats.CenterLeft);
+                gfx.DrawString("Outsource Assigned", Bold(8), new XSolidBrush(White),
+                    new XRect(Margin + oDeptW + oDivW + 6, ty, oCountW - 8, 20), XStringFormats.CenterRight);
+                ty += 20;
+            }
+
+            OutHeader(ref y);
+
+            var oAlt = false;
+            foreach (var o in m.OutsourceDeployment)
+            {
+                if (y > h - Margin - 26)
+                {
+                    gfx.Dispose();
+                    page = doc.AddPage();
+                    page.Size = PageSize.A4;
+                    gfx = XGraphics.FromPdfPage(page);
+                    y = Margin;
+                    gfx.DrawString($"OUTSOURCE DEPLOYMENT (cont.) · {m.OperationalDate:dd MMM yyyy} {m.Shift}",
+                        Bold(11), new XSolidBrush(Navy), new XRect(Margin, y, contentW, 14), XStringFormats.TopLeft);
+                    y += 20;
+                    OutHeader(ref y);
+                }
+
+                if (oAlt)
+                {
+                    gfx.DrawRectangle(new XSolidBrush(XColor.FromArgb(0xFA, 0xFB, 0xFD)), Margin, y, contentW, oRowH);
+                }
+                oAlt = !oAlt;
+
+                gfx.DrawString(Clip(gfx, o.Department, oDeptW - 8, Bold(8.5)), Bold(8.5), new XSolidBrush(Ink),
+                    new XRect(Margin + 6, y, oDeptW - 8, oRowH), XStringFormats.CenterLeft);
+                gfx.DrawString(o.Division, Regular(8.5), new XSolidBrush(Muted),
+                    new XRect(Margin + oDeptW + 6, y, oDivW - 8, oRowH), XStringFormats.CenterLeft);
+                gfx.DrawString(o.Assigned.ToString(), Bold(8.5), new XSolidBrush(Teal),
+                    new XRect(Margin + oDeptW + oDivW + 6, y, oCountW - 8, oRowH), XStringFormats.CenterRight);
+                gfx.DrawLine(new XPen(Line, 0.5), Margin, y + oRowH, Margin + contentW, y + oRowH);
+                y += oRowH;
+            }
+
+            if (y > h - Margin - 26)
+            {
+                gfx.Dispose();
+                page = doc.AddPage();
+                page.Size = PageSize.A4;
+                gfx = XGraphics.FromPdfPage(page);
+                y = Margin;
+            }
+
+            var oTotal = m.OutsourceDeployment.Sum(o => o.Assigned);
+            gfx.DrawRectangle(new XSolidBrush(XColor.FromArgb(0xEF, 0xF3, 0xF8)), Margin, y, contentW, oRowH);
+            gfx.DrawString("Total outsource assigned", Bold(8.5), new XSolidBrush(Navy),
+                new XRect(Margin + 6, y, oDeptW + oDivW - 8, oRowH), XStringFormats.CenterLeft);
+            gfx.DrawString(oTotal.ToString(), Bold(9), new XSolidBrush(Navy),
+                new XRect(Margin + oDeptW + oDivW + 6, y, oCountW - 8, oRowH), XStringFormats.CenterRight);
+            y += oRowH;
         }
 
         // ── Absentees & reasons (paginates) ───────────────────────────────────
