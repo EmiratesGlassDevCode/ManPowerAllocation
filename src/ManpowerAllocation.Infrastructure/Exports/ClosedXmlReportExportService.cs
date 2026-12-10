@@ -289,15 +289,13 @@ public sealed class ClosedXmlReportExportService : IReportExportService
             .Select(d => new PdfDailyReport.DeptStatusRow(DivisionLabel(d.Division), d.DepartmentName, d.IsActive))
             .ToList();
 
-        var outsourceRows = BuildOutsourceRows(snapshot)
-            .Select(o => new PdfDailyReport.OutsourceRow(o.Division, o.Department, o.Assigned))
-            .ToList();
+        var sectionManpower = BuildSectionManpowerRows(snapshot);
 
         var model = new PdfDailyReport.Model(
             snapshot.OperationalDate, snapshot.Shift.ToString(), snapshot.CapturedAtUtc,
             snapshot.Required, snapshot.OnRoll, snapshot.Present, snapshot.Absent, snapshot.OnVacation,
             snapshot.SupplyPresent, snapshot.TotalPresent, snapshot.Variance, snapshot.ShortageDepartmentCount,
-            divisions, deptRows, absentees, deptStatuses, outsourceRows);
+            divisions, deptRows, absentees, deptStatuses, sectionManpower);
 
         var pdf = PdfDailyReport.Render(LoadLogo(), model);
         return new ExportFile($"daily_report_{snapshot.OperationalDate:yyyyMMdd}_{snapshot.Shift}.pdf", "application/pdf", pdf);
@@ -421,49 +419,53 @@ public sealed class ClosedXmlReportExportService : IReportExportService
             }
         }
 
-        // Outsource deployment — count of outsource staff assigned per receiving department.
-        var outsourceRows = BuildOutsourceRows(snapshot);
+        // Production manpower by section — EGL own present + outsource present + total, Supply/Excess excluded.
+        var sectionRows = BuildSectionManpowerRows(snapshot);
         row += 2;
-        var osTitle = ws.Cell(row, 1);
-        osTitle.Value = "Outsource Deployment";
-        osTitle.Style.Font.Bold = true;
-        osTitle.Style.Font.FontColor = XLColor.FromHtml("#12446B");
-        ws.Range(row, 1, row, 3).Merge();
+        var smTitle = ws.Cell(row, 1);
+        smTitle.Value = "Production Manpower by Section";
+        smTitle.Style.Font.Bold = true;
+        smTitle.Style.Font.FontColor = XLColor.FromHtml("#12446B");
+        ws.Range(row, 1, row, 4).Merge();
         row++;
 
-        var osHeaders = new[] { "Receiving Department", "Division", "Outsource Assigned" };
-        for (var i = 0; i < osHeaders.Length; i++)
+        var smHeaders = new[] { "Section", "EGL Count", "Outsource Assigned", "Total" };
+        for (var i = 0; i < smHeaders.Length; i++)
         {
             var cell = ws.Cell(row, i + 1);
-            cell.Value = osHeaders[i];
+            cell.Value = smHeaders[i];
             cell.Style.Font.Bold = true;
             cell.Style.Font.FontColor = XLColor.White;
             cell.Style.Fill.BackgroundColor = XLColor.FromHtml("#12446B");
         }
         row++;
 
-        if (outsourceRows.Count == 0)
+        if (sectionRows.Count == 0)
         {
-            ws.Cell(row, 1).Value = "No outsource staff assigned for this shift.";
-            ws.Range(row, 1, row, 3).Merge();
+            ws.Cell(row, 1).Value = "No production sections to report for this shift.";
+            ws.Range(row, 1, row, 4).Merge();
             row++;
         }
         else
         {
-            foreach (var o in outsourceRows)
+            foreach (var s in sectionRows)
             {
-                ws.Cell(row, 1).Value = o.Department;
-                ws.Cell(row, 2).Value = o.Division;
-                ws.Cell(row, 3).Value = o.Assigned;
+                ws.Cell(row, 1).Value = s.Section;
+                ws.Cell(row, 2).Value = s.EglCount;
+                ws.Cell(row, 3).Value = s.Outsource;
+                ws.Cell(row, 4).Value = s.Total;
                 row++;
             }
 
-            var osTotalLabel = ws.Cell(row, 1);
-            osTotalLabel.Value = "Total outsource assigned";
-            osTotalLabel.Style.Font.Bold = true;
-            var osTotalValue = ws.Cell(row, 3);
-            osTotalValue.Value = outsourceRows.Sum(o => o.Assigned);
-            osTotalValue.Style.Font.Bold = true;
+            var smTotalLabel = ws.Cell(row, 1);
+            smTotalLabel.Value = "Total";
+            smTotalLabel.Style.Font.Bold = true;
+            ws.Cell(row, 2).Value = sectionRows.Sum(s => s.EglCount);
+            ws.Cell(row, 3).Value = sectionRows.Sum(s => s.Outsource);
+            ws.Cell(row, 4).Value = sectionRows.Sum(s => s.Total);
+            ws.Cell(row, 2).Style.Font.Bold = true;
+            ws.Cell(row, 3).Style.Font.Bold = true;
+            ws.Cell(row, 4).Style.Font.Bold = true;
             row++;
         }
 
@@ -562,21 +564,27 @@ public sealed class ClosedXmlReportExportService : IReportExportService
     }
 
     /// <summary>
-    /// Counts outsource / supply staff assigned to each receiving department in a captured snapshot,
-    /// regardless of attendance status (they revert to their home department at shift reset). Only
-    /// departments that actually have outsource staff appear, ordered like the rest of the report.
+    /// Builds the per-section manpower rows for a captured snapshot: own (EGL) staff present, outsource
+    /// present, and their total, for every real section. The "Supply" and "Excess" holding buckets are
+    /// excluded so only production sections are listed, ordered like the rest of the report. Counts come
+    /// straight from the stored per-department snapshot figures, so they match the Department Detail table.
     /// </summary>
-    private List<OutsourceDeploymentRow> BuildOutsourceRows(AllocationSnapshot snapshot) =>
-        snapshot.Employees
-            .Where(e => e.IsSupply)
-            .GroupBy(e => new { e.Division, e.DepartmentName })
-            .OrderBy(g => g.Key.Division)
-            .ThenByDescending(g => g.Count())
-            .ThenBy(g => g.Key.DepartmentName)
-            .Select(g => new OutsourceDeploymentRow(DivisionLabel(g.Key.Division), g.Key.DepartmentName, g.Count()))
+    private static List<PdfDailyReport.SectionManpowerRow> BuildSectionManpowerRows(AllocationSnapshot snapshot) =>
+        snapshot.Departments
+            .Where(d => !IsExcludedSection(d.DepartmentName))
+            .OrderBy(d => d.Division)
+            .ThenByDescending(d => d.Required)
+            .ThenBy(d => d.DepartmentName)
+            .Select(d => new PdfDailyReport.SectionManpowerRow(d.DepartmentName, d.Present, d.SupplyPresent, d.TotalPresent))
             .ToList();
 
-    private readonly record struct OutsourceDeploymentRow(string Division, string Department, int Assigned);
+    /// <summary>True for the non-production holding buckets ("Supply", "Excess") excluded from the section table.</summary>
+    private static bool IsExcludedSection(string name)
+    {
+        var n = (name ?? string.Empty).Trim();
+        return n.Equals("Supply", StringComparison.OrdinalIgnoreCase)
+            || n.Equals("Excess", StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>Reads the embedded Emirates Glass logo bytes (empty if the resource is missing).</summary>
     private static byte[] LoadLogo() => EmbeddedPdfFonts.ReadEmbedded("emirates-glass-logo.png");

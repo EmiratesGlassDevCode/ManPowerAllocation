@@ -40,8 +40,8 @@ internal static class PdfDailyReport
     /// <summary>A department's on/off (active) state at capture time.</summary>
     internal sealed record DeptStatusRow(string Division, string Name, bool IsActive);
 
-    /// <summary>A receiving department and the number of outsource / supply staff assigned to it.</summary>
-    internal sealed record OutsourceRow(string Division, string Department, int Assigned);
+    /// <summary>One section's on-floor manpower: own (EGL) staff present, outsource present, and the total.</summary>
+    internal sealed record SectionManpowerRow(string Section, int EglCount, int Outsource, int Total);
 
     /// <summary>An absent (or on-vacation) employee and the reason recorded for the report date.</summary>
     internal sealed record AbsenteeRow(
@@ -66,7 +66,7 @@ internal static class PdfDailyReport
         IReadOnlyList<DeptRow> Departments,
         IReadOnlyList<AbsenteeRow> Absentees,
         IReadOnlyList<DeptStatusRow> DepartmentStatuses,
-        IReadOnlyList<OutsourceRow> OutsourceDeployment);
+        IReadOnlyList<SectionManpowerRow> SectionManpower);
 
     public static byte[] Render(byte[] logo, Model m)
     {
@@ -203,7 +203,7 @@ internal static class PdfDailyReport
             y += rowH;
         }
 
-        // ── Outsource deployment (assigned counts by department, paginates) ───
+        // ── Production manpower by section (EGL present + outsource present, paginates) ──
         y += 18;
         if (y > h - Margin - 80)
         {
@@ -214,41 +214,44 @@ internal static class PdfDailyReport
             y = Margin;
         }
 
-        gfx.DrawString("OUTSOURCE DEPLOYMENT", Bold(11), new XSolidBrush(Navy),
+        gfx.DrawString("PRODUCTION MANPOWER BY SECTION", Bold(11), new XSolidBrush(Navy),
             new XRect(Margin, y, contentW, 14), XStringFormats.TopLeft);
-        gfx.DrawString("Outsource staff assigned, by department", Regular(8.5), new XSolidBrush(Muted),
+        gfx.DrawString("EGL own staff + outsource on the floor", Regular(8.5), new XSolidBrush(Muted),
             new XRect(Margin, y, contentW, 14), XStringFormats.TopRight);
         y += 20;
 
-        if (m.OutsourceDeployment.Count == 0)
+        if (m.SectionManpower.Count == 0)
         {
-            gfx.DrawString("No outsource staff assigned for this shift.", Regular(9), new XSolidBrush(Muted),
+            gfx.DrawString("No production sections to report for this shift.", Regular(9), new XSolidBrush(Muted),
                 new XRect(Margin, y, contentW, 14), XStringFormats.TopLeft);
             y += 16;
         }
         else
         {
-            var oCountW = 120.0;
-            var oDivW = 150.0;
-            var oDeptW = contentW - oDivW - oCountW;
-            var oRowH = 17.0;
+            var mEglW = 100.0;
+            var mOsW = 130.0;
+            var mTotW = 90.0;
+            var mSecW = contentW - mEglW - mOsW - mTotW;
+            var mRowH = 17.0;
 
-            void OutHeader(ref double ty)
+            void SecHeader(ref double ty)
             {
                 gfx.DrawRoundedRectangle(new XSolidBrush(Navy), Margin, ty, contentW, 20, 4, 4);
-                gfx.DrawString("Receiving Department", Bold(8), new XSolidBrush(White),
-                    new XRect(Margin + 6, ty, oDeptW - 8, 20), XStringFormats.CenterLeft);
-                gfx.DrawString("Division", Bold(8), new XSolidBrush(White),
-                    new XRect(Margin + oDeptW + 6, ty, oDivW - 8, 20), XStringFormats.CenterLeft);
+                gfx.DrawString("Section", Bold(8), new XSolidBrush(White),
+                    new XRect(Margin + 6, ty, mSecW - 8, 20), XStringFormats.CenterLeft);
+                gfx.DrawString("EGL Count", Bold(8), new XSolidBrush(White),
+                    new XRect(Margin + mSecW + 6, ty, mEglW - 8, 20), XStringFormats.CenterRight);
                 gfx.DrawString("Outsource Assigned", Bold(8), new XSolidBrush(White),
-                    new XRect(Margin + oDeptW + oDivW + 6, ty, oCountW - 8, 20), XStringFormats.CenterRight);
+                    new XRect(Margin + mSecW + mEglW + 6, ty, mOsW - 8, 20), XStringFormats.CenterRight);
+                gfx.DrawString("Total", Bold(8), new XSolidBrush(White),
+                    new XRect(Margin + mSecW + mEglW + mOsW + 6, ty, mTotW - 8, 20), XStringFormats.CenterRight);
                 ty += 20;
             }
 
-            OutHeader(ref y);
+            SecHeader(ref y);
 
-            var oAlt = false;
-            foreach (var o in m.OutsourceDeployment)
+            var mAlt = false;
+            foreach (var s in m.SectionManpower)
             {
                 if (y > h - Margin - 26)
                 {
@@ -257,26 +260,28 @@ internal static class PdfDailyReport
                     page.Size = PageSize.A4;
                     gfx = XGraphics.FromPdfPage(page);
                     y = Margin;
-                    gfx.DrawString($"OUTSOURCE DEPLOYMENT (cont.) · {m.OperationalDate:dd MMM yyyy} {m.Shift}",
+                    gfx.DrawString($"PRODUCTION MANPOWER BY SECTION (cont.) · {m.OperationalDate:dd MMM yyyy} {m.Shift}",
                         Bold(11), new XSolidBrush(Navy), new XRect(Margin, y, contentW, 14), XStringFormats.TopLeft);
                     y += 20;
-                    OutHeader(ref y);
+                    SecHeader(ref y);
                 }
 
-                if (oAlt)
+                if (mAlt)
                 {
-                    gfx.DrawRectangle(new XSolidBrush(XColor.FromArgb(0xFA, 0xFB, 0xFD)), Margin, y, contentW, oRowH);
+                    gfx.DrawRectangle(new XSolidBrush(XColor.FromArgb(0xFA, 0xFB, 0xFD)), Margin, y, contentW, mRowH);
                 }
-                oAlt = !oAlt;
+                mAlt = !mAlt;
 
-                gfx.DrawString(Clip(gfx, o.Department, oDeptW - 8, Bold(8.5)), Bold(8.5), new XSolidBrush(Ink),
-                    new XRect(Margin + 6, y, oDeptW - 8, oRowH), XStringFormats.CenterLeft);
-                gfx.DrawString(o.Division, Regular(8.5), new XSolidBrush(Muted),
-                    new XRect(Margin + oDeptW + 6, y, oDivW - 8, oRowH), XStringFormats.CenterLeft);
-                gfx.DrawString(o.Assigned.ToString(), Bold(8.5), new XSolidBrush(Teal),
-                    new XRect(Margin + oDeptW + oDivW + 6, y, oCountW - 8, oRowH), XStringFormats.CenterRight);
-                gfx.DrawLine(new XPen(Line, 0.5), Margin, y + oRowH, Margin + contentW, y + oRowH);
-                y += oRowH;
+                gfx.DrawString(Clip(gfx, s.Section, mSecW - 8, Bold(8.5)), Bold(8.5), new XSolidBrush(Ink),
+                    new XRect(Margin + 6, y, mSecW - 8, mRowH), XStringFormats.CenterLeft);
+                gfx.DrawString(s.EglCount.ToString(), Regular(8.5), new XSolidBrush(Navy),
+                    new XRect(Margin + mSecW + 6, y, mEglW - 8, mRowH), XStringFormats.CenterRight);
+                gfx.DrawString(s.Outsource.ToString(), Bold(8.5), new XSolidBrush(s.Outsource > 0 ? Teal : Ink),
+                    new XRect(Margin + mSecW + mEglW + 6, y, mOsW - 8, mRowH), XStringFormats.CenterRight);
+                gfx.DrawString(s.Total.ToString(), Bold(8.5), new XSolidBrush(Ink),
+                    new XRect(Margin + mSecW + mEglW + mOsW + 6, y, mTotW - 8, mRowH), XStringFormats.CenterRight);
+                gfx.DrawLine(new XPen(Line, 0.5), Margin, y + mRowH, Margin + contentW, y + mRowH);
+                y += mRowH;
             }
 
             if (y > h - Margin - 26)
@@ -288,13 +293,19 @@ internal static class PdfDailyReport
                 y = Margin;
             }
 
-            var oTotal = m.OutsourceDeployment.Sum(o => o.Assigned);
-            gfx.DrawRectangle(new XSolidBrush(XColor.FromArgb(0xEF, 0xF3, 0xF8)), Margin, y, contentW, oRowH);
-            gfx.DrawString("Total outsource assigned", Bold(8.5), new XSolidBrush(Navy),
-                new XRect(Margin + 6, y, oDeptW + oDivW - 8, oRowH), XStringFormats.CenterLeft);
-            gfx.DrawString(oTotal.ToString(), Bold(9), new XSolidBrush(Navy),
-                new XRect(Margin + oDeptW + oDivW + 6, y, oCountW - 8, oRowH), XStringFormats.CenterRight);
-            y += oRowH;
+            var mEgl = m.SectionManpower.Sum(s => s.EglCount);
+            var mOs = m.SectionManpower.Sum(s => s.Outsource);
+            var mTot = m.SectionManpower.Sum(s => s.Total);
+            gfx.DrawRectangle(new XSolidBrush(XColor.FromArgb(0xEF, 0xF3, 0xF8)), Margin, y, contentW, mRowH);
+            gfx.DrawString("Total", Bold(8.5), new XSolidBrush(Navy),
+                new XRect(Margin + 6, y, mSecW - 8, mRowH), XStringFormats.CenterLeft);
+            gfx.DrawString(mEgl.ToString(), Bold(9), new XSolidBrush(Navy),
+                new XRect(Margin + mSecW + 6, y, mEglW - 8, mRowH), XStringFormats.CenterRight);
+            gfx.DrawString(mOs.ToString(), Bold(9), new XSolidBrush(Navy),
+                new XRect(Margin + mSecW + mEglW + 6, y, mOsW - 8, mRowH), XStringFormats.CenterRight);
+            gfx.DrawString(mTot.ToString(), Bold(9), new XSolidBrush(Navy),
+                new XRect(Margin + mSecW + mEglW + mOsW + 6, y, mTotW - 8, mRowH), XStringFormats.CenterRight);
+            y += mRowH;
         }
 
         // ── Absentees & reasons (paginates) ───────────────────────────────────
