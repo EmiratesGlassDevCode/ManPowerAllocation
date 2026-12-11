@@ -1,5 +1,6 @@
 using ClosedXML.Excel;
 using ManpowerAllocation.Application.Abstractions;
+using ManpowerAllocation.Application.Absences;
 using ManpowerAllocation.Application.Dashboard;
 using ManpowerAllocation.Application.Exports;
 using ManpowerAllocation.Application.Reconciliation;
@@ -166,6 +167,66 @@ public sealed class ClosedXmlReportExportService : IReportExportService
 
         ws.Columns().AdjustToContents(1, 60); // bound the scan: sizing from the first rows keeps large exports fast
         return ToFile(wb, "attendance");
+    }
+
+    /// <inheritdoc />
+    public Task<ExportFile> BuildAbsenteeHistoryExcelAsync(
+        IReadOnlyList<AbsenceHistoryRow> rows, DateOnly fromDate, DateOnly toDate, CancellationToken cancellationToken = default)
+    {
+        using var wb = new XLWorkbook();
+        var ws = wb.AddWorksheet("Absentees");
+        var title = $"Absentees — {fromDate:dd MMM yyyy} to {toDate:dd MMM yyyy}";
+        var firstDataRow = WriteBrandedHeader(ws, title,
+            "Date", "Shift", "Division", "Department", "Dept. Head", "Employee", "ID", "Supply",
+            "Status", "Reason", "Category", "From", "To", "Comment");
+        var row = firstDataRow;
+
+        foreach (var r in rows)
+        {
+            ws.Cell(row, 1).Value = r.Date.ToDateTime(TimeOnly.MinValue);
+            ws.Cell(row, 1).Style.DateFormat.Format = "yyyy-mm-dd";
+            ws.Cell(row, 2).Value = r.Shift.ToString().ToUpperInvariant();
+            ws.Cell(row, 3).Value = DivisionLabel(r.Division);
+            ws.Cell(row, 4).Value = r.DepartmentName;
+            ws.Cell(row, 5).Value = r.DepartmentHead;
+            ws.Cell(row, 6).Value = r.Name;
+            ws.Cell(row, 7).Value = r.BadgeNumber ?? string.Empty;
+            ws.Cell(row, 8).Value = r.IsSupply ? "YES" : string.Empty;
+            ws.Cell(row, 9).Value = StatusText(r.Status);
+
+            if (r.Reason is { } reason)
+            {
+                ws.Cell(row, 10).Value = AbsenceKindText.Label(reason.Kind);
+                ws.Cell(row, 11).Value = reason.CategoryName;
+                if (AbsenceKindText.HasDateRange(reason.Kind))
+                {
+                    ws.Cell(row, 12).Value = reason.FromDate.ToDateTime(TimeOnly.MinValue);
+                    ws.Cell(row, 12).Style.DateFormat.Format = "yyyy-mm-dd";
+                    if (reason.ToDate is { } toValue)
+                    {
+                        ws.Cell(row, 13).Value = toValue.ToDateTime(TimeOnly.MinValue);
+                        ws.Cell(row, 13).Style.DateFormat.Format = "yyyy-mm-dd";
+                    }
+                }
+                ws.Cell(row, 14).Value = reason.Comment ?? string.Empty;
+            }
+            else
+            {
+                // A vacation / department-off needs no reason; an unexplained absence is flagged.
+                ws.Cell(row, 10).Value = r.Status is AttendanceStatus.OnVacation or AttendanceStatus.DepartmentOff ? "—" : "Not recorded";
+            }
+
+            row++;
+        }
+
+        if (rows.Count == 0)
+        {
+            ws.Cell(row, 1).Value = "No absentees in the selected date range.";
+            ws.Range(row, 1, row, 14).Merge();
+        }
+
+        ws.Columns().AdjustToContents(1, 60);
+        return Task.FromResult(ToFile(wb, "absentees_history"));
     }
 
     /// <inheritdoc />
@@ -819,6 +880,15 @@ public sealed class ClosedXmlReportExportService : IReportExportService
         AttendanceStatus.Absent => "NO",
         AttendanceStatus.OnVacation => "VAC",
         AttendanceStatus.DepartmentOff => "OFF",
+        _ => status.ToString()
+    };
+
+    private static string StatusText(AttendanceStatus status) => status switch
+    {
+        AttendanceStatus.Present => "Present",
+        AttendanceStatus.Absent => "Absent",
+        AttendanceStatus.OnVacation => "On vacation",
+        AttendanceStatus.DepartmentOff => "Department Off",
         _ => status.ToString()
     };
 }

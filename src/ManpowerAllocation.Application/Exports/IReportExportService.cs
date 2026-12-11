@@ -1,8 +1,21 @@
+using ManpowerAllocation.Application.Absences;
+
 namespace ManpowerAllocation.Application.Exports;
 
 /// <summary>Generates the downloadable Excel reports (mirrors the prototype's export buttons).</summary>
 public interface IReportExportService
 {
+    /// <summary>
+    /// Builds the multi-date absentees export as an Excel workbook: one row per absentee per captured
+    /// date in the inclusive range, with date, shift, department, department head, status and reason.
+    /// </summary>
+    /// <param name="rows">The pre-fetched absentee rows across the date range.</param>
+    /// <param name="fromDate">Inclusive start date (for the title / file name).</param>
+    /// <param name="toDate">Inclusive end date (for the title / file name).</param>
+    /// <param name="cancellationToken">A token to observe for cancellation.</param>
+    Task<ExportFile> BuildAbsenteeHistoryExcelAsync(
+        IReadOnlyList<AbsenceHistoryRow> rows, DateOnly fromDate, DateOnly toDate, CancellationToken cancellationToken = default);
+
     /// <summary>Builds the editable master-requirements template (Category / Department / Day / Night / Total / Sequence).</summary>
     /// <param name="cancellationToken">A token to observe for cancellation.</param>
     Task<ExportFile> BuildRequirementsTemplateAsync(CancellationToken cancellationToken = default);

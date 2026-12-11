@@ -147,6 +147,76 @@ public sealed class AbsenceService : IAbsenceService
             .ToList();
     }
 
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<AbsenceHistoryRow>> GetAbsenteeHistoryAsync(
+        DateOnly fromDate, DateOnly toDate, Division? division = null, ShiftType? shift = null, CancellationToken cancellationToken = default)
+    {
+        if (toDate < fromDate)
+        {
+            (fromDate, toDate) = (toDate, fromDate);
+        }
+
+        var start = fromDate.ToDateTime(TimeOnly.MinValue);
+        var end = toDate.ToDateTime(TimeOnly.MinValue).AddDays(1);
+
+        var (_, headByDeptName) = await LoadDepartmentHeadsAsync(cancellationToken);
+
+        // Captured absentees across the range: one line per snapshot employee who was away that day/shift.
+        var lines = await (
+            from se in _dbContext.AllocationSnapshotEmployees.AsNoTracking()
+            join s in _dbContext.AllocationSnapshots.AsNoTracking() on se.SnapshotId equals s.Id
+            where s.OperationalDate >= start && s.OperationalDate < end
+                && (shift == null || s.Shift == shift)
+                && (se.Status == AttendanceStatus.Absent || se.Status == AttendanceStatus.OnVacation || se.Status == AttendanceStatus.DepartmentOff)
+                && (division == null || se.Division == division)
+            select new { s.OperationalDate, se.EmployeeId, se.Name, se.BadgeNumber, se.Division, se.DepartmentName, se.Shift, se.Status, se.IsSupply })
+            .ToListAsync(cancellationToken);
+
+        if (lines.Count == 0)
+        {
+            return Array.Empty<AbsenceHistoryRow>();
+        }
+
+        // Every reason for the involved employees that could overlap the range, newest first per employee.
+        var ids = lines.Select(l => l.EmployeeId).Distinct().ToList();
+        var reasons = await _dbContext.EmployeeAbsences
+            .AsNoTracking()
+            .Where(a => ids.Contains(a.EmployeeId) && a.FromDate <= toDate && (a.ToDate == null || fromDate <= a.ToDate))
+            .Select(a => new ActiveReason(
+                a.Id, a.EmployeeId, a.CategoryId, a.Category!.Name, a.Kind,
+                a.FromDate, a.ToDate, a.Comment, a.CreatedByName, a.CreatedAtUtc))
+            .ToListAsync(cancellationToken);
+
+        var reasonsByEmployee = reasons
+            .GroupBy(r => r.EmployeeId)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(r => r.CreatedAtUtc).ToList());
+
+        AbsenceReasonView? ReasonOn(int employeeId, DateOnly date)
+        {
+            if (!reasonsByEmployee.TryGetValue(employeeId, out var list))
+            {
+                return null;
+            }
+
+            var r = list.FirstOrDefault(x => x.FromDate <= date && (x.ToDate == null || date <= x.ToDate));
+            return r is null
+                ? null
+                : new AbsenceReasonView(r.RecordId, r.CategoryId, r.CategoryName, r.Kind, r.FromDate, r.ToDate, r.Comment, r.SetByName, r.CreatedAtUtc);
+        }
+
+        return lines
+            .OrderBy(l => l.OperationalDate).ThenBy(l => l.Shift).ThenBy(l => l.Division).ThenBy(l => l.DepartmentName).ThenBy(l => l.Name)
+            .Select(l =>
+            {
+                var date = DateOnly.FromDateTime(l.OperationalDate);
+                return new AbsenceHistoryRow(
+                    date, l.Shift, l.Division, l.DepartmentName,
+                    headByDeptName.TryGetValue(l.DepartmentName.ToLowerInvariant(), out var head) ? head : "Unassigned",
+                    l.Name, l.BadgeNumber, l.IsSupply, l.Status, ReasonOn(l.EmployeeId, date));
+            })
+            .ToList();
+    }
+
     /// <summary>Builds department-head display names keyed by both department id and (lower-cased) name.</summary>
     private async Task<(Dictionary<int, string> ById, Dictionary<string, string> ByName)> LoadDepartmentHeadsAsync(CancellationToken cancellationToken)
     {

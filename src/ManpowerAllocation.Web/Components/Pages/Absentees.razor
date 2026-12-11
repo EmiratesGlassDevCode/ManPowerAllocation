@@ -55,6 +55,24 @@
     <div class="hint" style="color:var(--mpa-gold); margin-bottom:12px">⚠ @_shiftWarning</div>
 }
 
+<div class="data-card" style="padding:12px; margin-bottom:16px">
+    <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end">
+        <strong style="align-self:center">Export date range</strong>
+        <label style="display:flex; flex-direction:column; gap:4px">From
+            <input type="date" @bind="_exportFrom" max="@DateTime.Today.ToString("yyyy-MM-dd")" />
+        </label>
+        <label style="display:flex; flex-direction:column; gap:4px">To
+            <input type="date" @bind="_exportTo" max="@DateTime.Today.ToString("yyyy-MM-dd")" />
+        </label>
+        <a class="link-btn" href="@AbsenteeExportHref()" target="_blank"><span class="exp-ico" style="background:var(--mpa-ok)"></span>Excel</a>
+    </div>
+    <p class="hint" style="margin:8px 0 0">
+        One row per absentee per captured date across the range, with full detail (date, shift, department,
+        head, status and reason). Honours the division and shift selected above. Built from the daily
+        snapshots (10:00 day / 22:00 night), so only captured dates appear.
+    </p>
+</div>
+
 @{
     var rows = Displayed();
 }
@@ -212,6 +230,8 @@ else
     private string _sortKey = "dept";
     private bool _sortDesc;
     private DateTime _asOf = DateTime.Today;
+    private DateTime _exportFrom = DateTime.Today.AddDays(-13);
+    private DateTime _exportTo = DateTime.Today;
     private string _shiftKey = "all";
     private bool _nightStarted;      // true once the current local time is in the night window
     private string? _shiftWarning;
@@ -478,6 +498,24 @@ else
 
         var ordered = _sortDesc ? q.OrderByDescending(key) : q.OrderBy(key);
         return ordered.ThenBy(i => i.Name).ToList();
+    }
+
+    /// <summary>
+    /// Builds the multi-date absentees Excel download URL, carrying the chosen date range and the
+    /// division/shift currently selected above (a specific shift only — "All shifts" exports both).
+    /// </summary>
+    private string AbsenteeExportHref()
+    {
+        var q = $"api/exports/absentees?from={_exportFrom:yyyy-MM-dd}&to={_exportTo:yyyy-MM-dd}";
+        if (_division is { } div)
+        {
+            q += $"&division={div}";
+        }
+        if (_shiftKey is "Day" or "Night")
+        {
+            q += $"&shift={_shiftKey}";
+        }
+        return q;
     }
 
     private bool CanEditDept(int departmentId) => _canEdit || _managedDeptIds.Contains(departmentId);

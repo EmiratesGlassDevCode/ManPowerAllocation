@@ -1,5 +1,7 @@
+using ManpowerAllocation.Application.Absences;
 using ManpowerAllocation.Application.Exports;
 using ManpowerAllocation.Application.Reconciliation;
+using ManpowerAllocation.Domain.Enums;
 using ManpowerAllocation.Web.Security;
 
 namespace ManpowerAllocation.Web.Api;
@@ -44,6 +46,21 @@ public static class ExportEndpoints
                 "pdf" => await service.BuildSnapshotHistoryPdfAsync(fromDate, toDate, ct),
                 _ => await service.BuildSnapshotHistoryExcelAsync(fromDate, toDate, ct)
             };
+            return Results.File(file.Content, file.ContentType, file.FileName);
+        });
+
+        // Multi-date absentees export (Excel): one row per absentee per captured date in the range.
+        // ?from=&to= (yyyy-MM-dd) bound the range; ?division= and ?shift= optionally narrow it.
+        exports.MapGet("/absentees", async (IAbsenceService absences, IReportExportService service,
+            DateTime? from, DateTime? to, string? division, string? shift, CancellationToken ct) =>
+        {
+            var toDate = DateOnly.FromDateTime(to ?? DateTime.UtcNow.Date);
+            var fromDate = DateOnly.FromDateTime(from ?? (to ?? DateTime.UtcNow.Date).AddDays(-13));
+            Division? div = Enum.TryParse<Division>(division, ignoreCase: true, out var d) ? d : null;
+            ShiftType? sh = Enum.TryParse<ShiftType>(shift, ignoreCase: true, out var s) ? s : null;
+
+            var rows = await absences.GetAbsenteeHistoryAsync(fromDate, toDate, div, sh, ct);
+            var file = await service.BuildAbsenteeHistoryExcelAsync(rows, fromDate, toDate, ct);
             return Results.File(file.Content, file.ContentType, file.FileName);
         });
 

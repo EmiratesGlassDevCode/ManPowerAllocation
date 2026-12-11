@@ -58,6 +58,22 @@ public sealed record AbsenceListItemDto(
     AbsenceReasonView? Reason,
     string DepartmentHead);
 
+/// <summary>
+/// One row of the multi-date absentees export: an absentee as captured on a specific date/shift,
+/// with the reason that was active on that date (if any). Drawn from the daily snapshots.
+/// </summary>
+public sealed record AbsenceHistoryRow(
+    DateOnly Date,
+    ShiftType Shift,
+    Division Division,
+    string DepartmentName,
+    string DepartmentHead,
+    string Name,
+    string? BadgeNumber,
+    bool IsSupply,
+    AttendanceStatus Status,
+    AbsenceReasonView? Reason);
+
 /// <summary>Request to set (create or replace) the current absence reason for an employee.</summary>
 public sealed class SetAbsenceReasonRequest
 {
